@@ -133,23 +133,59 @@ def customer_record_report(df, label="Dataset", id_cols=("ID", "random_noise")):
  
 # ------------------------------------------------- cleaning transformations
 def drop_missing_total(df):
-    """Drop rows without 'Total a Pagar' and mask invalid negative values."""
-    out = df.dropna(subset=["Total a Pagar"]).copy()
-    return mask_negatives(out)
+    """Drop rows without 'Total a Pagar'."""
+    return df.dropna(subset=["Total a Pagar"]).copy()
+ 
+ 
+def treat_negatives(df, cols=NON_NEGATIVE):
+    """Restore the sign of spend_365d (flipped in the raw data) and mask the other invalid negatives."""
+    out = df.copy()
+    flipped = out["spend_365d"] < 0
+    value = out["spend_365d"].abs()
+    fits = flipped & (value >= out["spend_180d"] - 0.01) & (value <= out["prior_total_spend"] + 0.01)
+    out.loc[flipped, "spend_365d"] = value[flipped]
+    print(f"[sign restored] spend_365d: {flipped.sum()} values, {fits.sum()} of them between "
+          f"spend_180d and prior_total_spend")
+    return mask_negatives(out, cols)
  
  
 def impute_structural_missing(df):
-    """Add 'is_first_purchase' flag and impute structural (MNAR) missing values."""
+    """Add 'is_first_purchase' flag, rebuild random gaps and impute structural (MNAR) missing values."""
     out = df.copy()
-    out["is_first_purchase"] = out["days_since_previous_purchase"].isnull().astype(int)
-    zero_cols = ["prior_std_purchase_value", "prior_std_gap_days", "prior_mean_gap_days"]
-    out[zero_cols] = out[zero_cols].fillna(0)
+    n = out["prior_purchase_count"]
+    tenure = out["customer_tenure_days"]
+    days = out["days_since_previous_purchase"]
+    gap = out["prior_mean_gap_days"]
+
+    # The flag comes from the purchase count, so returning customers with a random gap are not flagged
+    out["is_first_purchase"] = (n == 0).astype(int)
+
+    # Random gaps are rebuilt from the same row, since
+    # customer_tenure_days = days_since_previous_purchase + prior_mean_gap_days * (prior_purchase_count - 1)
+    days_from_gap = tenure - gap.where(n >= 2, 0) * (n - 1)  # with one earlier purchase there is no gap
+    gap_from_days = (tenure - days) / (n - 1)
+    complete = (n >= 1) & days.notna() & days_from_gap.notna()
+    holds = np.isclose(days[complete], days_from_gap[complete]).sum()
+    fill_days = (n >= 1) & days.isna() & days_from_gap.notna()
+    fill_gap = (n >= 2) & gap.isna() & days.notna()
+    out.loc[fill_days, "days_since_previous_purchase"] = days_from_gap[fill_days]
+    out.loc[fill_gap, "prior_mean_gap_days"] = gap_from_days[fill_gap]
+
+    # Structural gaps: the value cannot exist with so few earlier purchases
     minus_one_cols = ["days_since_previous_purchase", "prior_mean_purchase_value",
                       "prior_min_purchase_value", "prior_max_purchase_value"]
-    out[minus_one_cols] = out[minus_one_cols].fillna(-1)
+    out.loc[n == 0, minus_one_cols] = out.loc[n == 0, minus_one_cols].fillna(-1)
+    zero_cols = {"prior_std_purchase_value": 2, "prior_mean_gap_days": 2, "prior_std_gap_days": 3}  # purchases needed
+    for col, needed in zero_cols.items():
+        out.loc[n < needed, col] = out.loc[n < needed, col].fillna(0)
+
     print(f"[flag] is_first_purchase: {out['is_first_purchase'].sum()} rows "
           f"({100 * out['is_first_purchase'].mean():.1f}%)")
+    print(f"[check] the relation holds in {holds} of {complete.sum()} complete rows")
+    print(f"[rebuilt] days_since_previous_purchase: {fill_days.sum()} | prior_mean_gap_days: {fill_gap.sum()}")
     print("[-1 imputation] per column:", (out[minus_one_cols] == -1).sum().to_dict())
+    print("[still missing] per column:",
+          out[["days_since_previous_purchase", "prior_mean_gap_days"]].isna().sum().to_dict())
     return out
  
  
@@ -170,23 +206,31 @@ def correct_prior_mean_purchase_value(df):
  
  
 def correct_spend_365d(df):
-    """Fix placeholder (>= 1e8) or impossible (> prior_total_spend) values of spend_365d."""
+    """Fix placeholder (>= 1e8), impossible (> prior_total_spend) or missing values of spend_365d."""
     out = df.copy()
     before = (out["spend_365d"] >= 1e8).sum()
+    missing = out["spend_365d"].isna()
+    count = out["purchase_count_365d"]
+    exact = (count == 0) | (count == out["prior_purchase_count"]) | (count == out["purchase_count_180d"])
  
     def _fix(row):
-        if row["spend_365d"] >= 1e8 or row["spend_365d"] > row["prior_total_spend"]:
+        value = row["spend_365d"]
+        if pd.isna(value) or value >= 1e8 or value > row["prior_total_spend"]:
             if row["purchase_count_365d"] == 0:
                 return 0.0
             if row["purchase_count_365d"] == row["prior_purchase_count"]:
                 return row["prior_total_spend"]
+            if row["purchase_count_365d"] == row["purchase_count_180d"]:
+                return row["spend_180d"]
             estimated = row["purchase_count_365d"] * row["prior_mean_purchase_value"]
             estimated = min(estimated, row["prior_total_spend"])
             return max(estimated, row["spend_180d"])
-        return row["spend_365d"]
+        return value
  
     out["spend_365d"] = out.apply(_fix, axis=1)
     print(f"Corrupted entries detected: {before} | remaining: {(out['spend_365d'] >= 1e8).sum()}")
+    print(f"Missing values: {missing.sum()} (exact rule: {(missing & exact).sum()}, "
+          f"estimated: {(missing & ~exact).sum()}) | remaining: {out['spend_365d'].isna().sum()}")
     return out
  
  

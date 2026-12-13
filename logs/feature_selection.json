@@ -59,14 +59,25 @@
     ]
   },
   "selector": {
-    "method": "CorrelationFilter(0.90) + SelectFromModel with L1 LogisticRegression",
-    "correlation_threshold": 0.9,
-    "l1_ratio": 1,
-    "solver": "liblinear",
-    "C": 0.1,
-    "max_iter": 1000,
-    "threshold": 1e-08,
-    "random_state": 42
+    "method": "sequence: RelevanceRedundancyFilter, then RFE, then SelectFromModel with L1 LogisticRegression",
+    "filter": {
+      "k": 66,
+      "redundancy": 0.7,
+      "n_numeric": 39
+    },
+    "wrapper": {
+      "n_features_to_select": 60,
+      "max_iter": 1000,
+      "random_state": 42
+    },
+    "embedded": {
+      "l1_ratio": 1,
+      "solver": "liblinear",
+      "C": 0.1,
+      "max_iter": 1000,
+      "threshold": 1e-08,
+      "random_state": 42
+    }
   },
   "fitted_per_split": true,
   "evaluation": "7 temporal splits; paired AP and F1 against the 95 candidate columns",
@@ -74,42 +85,27 @@
     "payment_type_Maybe Tomorrow Payment 9",
     "salesperson_VLOOKUP Master 4",
     "commercial_zone_Decorative Dashboard Zone 4",
-    "document_series_Ctrl Z Series 2",
-    "document_series_Ctrl Z Series 3",
     "commercial_region_Region RG23: We Will See Later",
-    "commercial_region_Region RG29: We Will See Later",
-    "island_(mainland)",
+    "commercial_region_Region RG24: We Will See Later",
+    "commercial_region_Region RG27: We Will See Later",
     "island_Island IS1: The Pivot Archipelago",
-    "island_Island IS7: The Pivot Archipelago",
-    "Total Bruto",
     "Total Imp_",
-    "Total Portes",
     "Total Desc_ Linha",
     "Custo",
-    "N_ Detalhes",
     "invoice_count_current_purchase",
     "days_since_previous_purchase",
-    "prior_purchase_count",
-    "prior_total_spend",
     "prior_mean_purchase_value",
     "prior_std_purchase_value",
+    "prior_min_purchase_value",
     "prior_max_purchase_value",
-    "prior_mean_gap_days",
-    "prior_std_gap_days",
-    "spend_30d",
-    "purchase_count_90d",
-    "spend_180d",
+    "spend_90d",
     "purchase_count_365d",
-    "spend_365d",
     "purchase_year",
     "customer_since_year",
     "purchase_month_sin",
     "purchase_month_cos",
-    "purchase_day_sin",
-    "purchase_day_cos",
     "purchase_dayofweek_cos",
     "is_first_purchase",
-    "is_weekend",
-    "since_2015_or_earlier"
+    "is_weekend"
   ]
 }

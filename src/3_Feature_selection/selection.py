@@ -1,15 +1,16 @@
 """Feature selectors used by the project."""
 import numpy as np
 import pandas as pd
+from scipy.stats import chi2_contingency, pointbiserialr
 from sklearn.base import BaseEstimator, TransformerMixin
-from sklearn.feature_selection import SelectFromModel
+from sklearn.feature_selection import RFE, SelectFromModel
 from sklearn.linear_model import LogisticRegression
 
 from config import RANDOM_STATE
 
 # The L1-penalised logistic regression: the embedded method of the feature-selection
-# notebook, and the second stage of the strategy it saves in logs/feature_selection.json
-# (the multicollinearity filter, then L1).
+# notebook, and the last stage of the strategy it saves in logs/feature_selection.json
+# (the relevance-redundancy filter, then RFE, then L1).
 L1_PARAMS = {"l1_ratio": 1, "solver": "liblinear", "C": 0.1, "max_iter": 1000,
              "threshold": 1e-8, "random_state": RANDOM_STATE}
 
@@ -30,78 +31,105 @@ def make_l1_selector(params=None):
 
 
 # The strategy saved in logs/feature_selection.json, for the model notebooks, which refit it
-# inside their own splits. Same logic as the cells of the feature-selection notebook (3.1.5
-# and 3.3.1).
-class CorrelationFilter(BaseEstimator, TransformerMixin):
-    """Remove one column of each pair whose absolute correlation is above `threshold`.
+# inside their own splits. Same logic as the cells of the feature-selection notebook (3.1.6,
+# 3.2, 3.3.1 and 3.4).
+def cramers_v(column, outcome):
+    """Cramer's V between a column and the target: the chi-square statistic rescaled to [0, 1]."""
+    table = pd.crosstab(column, outcome)
+    if min(table.shape) < 2:
+        return 0.0
+    statistic = chi2_contingency(table, correction=False)[0]
+    return np.sqrt(statistic / (table.to_numpy().sum() * (min(table.shape) - 1)))
 
-    Of the two columns of a pair, the one more correlated with the target stays.
+
+def encoded_effect_scores(matrix, outcome, n_numeric):
+    """One comparable [0, 1] effect for each encoded column.
+
+    The dummies come first and the `n_numeric` measured columns last, because that is
+    the order `fold_matrices` returns: a dummy gets its Cramer's V and a measurement
+    its |point-biserial r|.
+    """
+    matrix = np.asarray(matrix, dtype=float)
+    categorical_width = matrix.shape[1] - n_numeric
+    if not np.isin(matrix[:, :categorical_width], [0.0, 1.0]).all():
+        raise ValueError("Cramer's V requires the 0/1 one-hot dummy block")
+    y = np.asarray(outcome, dtype=int)
+    scores = []
+    for position in range(matrix.shape[1]):
+        values = matrix[:, position]
+        if position < categorical_width:
+            scores.append(cramers_v(pd.Series(values), pd.Series(y)))
+        else:
+            scores.append(abs(pointbiserialr(y, values).statistic))
+    return np.nan_to_num(np.asarray(scores, dtype=float))
+
+
+class RelevanceRedundancyFilter(BaseEstimator):
+    """Rank by relevance with the target, then walk the ranking and skip repeats.
+
+    A candidate is skipped when it is above `redundancy` with a column already kept,
+    until `k` columns are kept. `n_numeric` is the number of measured columns at the
+    end of the matrix (see `encoded_effect_scores`).
     """
 
-    def __init__(self, threshold=0.90):
-        self.threshold = threshold
+    def __init__(self, k, redundancy, n_numeric):
+        self.k = k
+        self.redundancy = redundancy
+        self.n_numeric = n_numeric
 
     def fit(self, X, y):
-        X_arr = X.toarray() if hasattr(X, "toarray") else np.asarray(X)
-        X_df = pd.DataFrame(X_arr).reset_index(drop=True)
-        y_series = pd.Series(y).reset_index(drop=True)
-
-        corr_matrix = X_df.corr().abs()
-        target_corr = X_df.apply(lambda col: abs(col.corr(y_series))).fillna(0.0)
-
-        upper = corr_matrix.where(np.triu(np.ones(corr_matrix.shape), k=1).astype(bool))
-        to_drop = set()
-        for col in upper.columns:
-            for row in upper.index[upper[col] > self.threshold].tolist():
-                # Keep the column of the pair more correlated with the target
-                if target_corr[col] >= target_corr[row]:
-                    to_drop.add(row)
-                else:
-                    to_drop.add(col)
-
-        self.support_mask_ = np.array([c not in to_drop for c in X_df.columns], dtype=bool)
-        return self
-
-    def transform(self, X):
-        X_arr = X.toarray() if hasattr(X, "toarray") else np.asarray(X)
-        return X_arr[:, self.support_mask_]
-
-    def get_support(self):
-        return self.support_mask_
-
-
-class CorrL1Selector(BaseEstimator, TransformerMixin):
-    """`CorrelationFilter(threshold)`, then the L1 selection on the columns it keeps.
-
-    `l1_params` overrides the L1 settings, as in `make_l1_selector`.
-    """
-
-    def __init__(self, threshold=0.90, l1_params=None):
-        self.threshold = threshold
-        self.l1_params = l1_params
-
-    def fit(self, X, y):
-        self.corr_ = CorrelationFilter(threshold=self.threshold).fit(X, y)
-        X_filtered = self.corr_.transform(X)
-        self.l1_ = make_l1_selector(self.l1_params).fit(X_filtered, y)
+        values = np.asarray(X, dtype=float)
+        # A constant column correlates with nothing: its zero spread is read as "no relation"
+        with np.errstate(invalid="ignore", divide="ignore"):
+            relevance = encoded_effect_scores(values, y, self.n_numeric)
+            between = np.nan_to_num(np.abs(np.corrcoef(values, rowvar=False)))
+        keep = []
+        for candidate in np.argsort(relevance)[::-1]:
+            if len(keep) == self.k:
+                break
+            if any(between[candidate, chosen] > self.redundancy for chosen in keep):
+                continue
+            keep.append(int(candidate))
+        self.support_ = np.zeros(values.shape[1], dtype=bool)
+        self.support_[keep] = True
         return self
 
     def get_support(self):
-        mask1 = self.corr_.get_support()
-        mask2 = self.l1_.get_support()
-        combined = np.zeros_like(mask1, dtype=bool)
-        combined[np.where(mask1)[0][mask2]] = True
-        return combined
+        return self.support_
+
+
+class SequenceSelector(BaseEstimator, TransformerMixin):
+    """Apply the (name, selector) `stages` one after another, each on the columns the previous one kept."""
+
+    def __init__(self, stages):
+        self.stages = stages
+
+    def fit(self, X, y):
+        X_arr = np.asarray(X, dtype=float)
+        support = np.ones(X_arr.shape[1], dtype=bool)
+        for _, stage in self.stages:
+            kept = stage.fit(X_arr[:, support], y).get_support()
+            support[np.flatnonzero(support)] = kept
+        self.support_ = support
+        return self
+
+    def get_support(self):
+        return self.support_
 
     def transform(self, X):
-        X_arr = X.toarray() if hasattr(X, "toarray") else np.asarray(X)
-        return X_arr[:, self.get_support()]
+        return np.asarray(X)[:, self.support_]
 
 
 def make_strategy_selector(settings):
     """A fresh, unfitted selector with the strategy saved in logs/feature_selection.json.
 
-    `settings` is the file's "selector" entry: the correlation threshold and the L1
-    settings.
+    `settings` is the file's "selector" entry: the settings of the three stages, applied
+    in this order: the relevance-redundancy filter, RFE and L1.
     """
-    return CorrL1Selector(threshold=settings["correlation_threshold"], l1_params=settings)
+    stage, wrapper = settings["filter"], settings["wrapper"]
+    return SequenceSelector([
+        ("filter", RelevanceRedundancyFilter(stage["k"], stage["redundancy"], stage["n_numeric"])),
+        ("wrapper", RFE(LogisticRegression(max_iter=wrapper["max_iter"], random_state=wrapper["random_state"]),
+                        n_features_to_select=wrapper["n_features_to_select"])),
+        ("embedded", make_l1_selector(settings["embedded"])),
+    ])
