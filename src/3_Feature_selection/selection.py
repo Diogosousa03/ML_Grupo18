@@ -11,8 +11,13 @@ from config import RANDOM_STATE
 # The L1-penalised logistic regression: the embedded method of the feature-selection
 # notebook, and the last stage of the strategy it saves in logs/feature_selection.json
 # (the relevance-redundancy filter, then RFE, then L1).
+# threshold=0.001: a column is kept only if its |coefficient| is at least 0.001. liblinear can
+# stop with tiny leftover coefficients that depend on the operating system: with 1e-8,
+# commercial_region RG29 (|coefficient| about 0.00005) was kept on macOS and removed on
+# Windows (26 or 25 features). The smallest coefficient kept is about 0.004, so 0.001 gives
+# the same selection on every machine (see Section 3.3.1 of the feature-selection notebook).
 L1_PARAMS = {"l1_ratio": 1, "solver": "liblinear", "C": 0.1, "max_iter": 1000,
-             "threshold": 1e-8, "random_state": RANDOM_STATE}
+             "threshold": 0.001, "random_state": RANDOM_STATE}
 
 
 def make_l1_selector(params=None):
