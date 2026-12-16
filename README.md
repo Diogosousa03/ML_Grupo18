@@ -23,7 +23,7 @@ ML_Grupo18/
 │   ├── preprocessing/     # merged and pre-processed train and test files
 │   ├── featureselection/  # final feature set (train and test)
 │   └── submissions/       # Kaggle submissions (Version01 to Version06) and the deployment output
-├── notebooks/             # the project, in running order (see below)
+├── notebooks/             # the project, in running order (see below), starting with the abstract in 0_Introduction/
 ├── src/                   # helper functions imported by the notebooks
 ├── logs/                  # selected feature-selection strategy and stored model predictions
 ├── docs/                  # project brief and data schemas
@@ -45,6 +45,7 @@ Each notebook reads the files written by the previous ones, so they should be ru
 
 | # | Notebook | What it does | Main output |
 |---|---|---|---|
+| 0 | `0_Introduction/0_Abstract` | Abstract and group member contribution | — |
 | 1 | `1_EDA/1_clients/1_DataIngestion&InitialInspection` | First inspection of the customer table | — |
 | 2 | `1_EDA/1_clients/2_DataCleaning` | Cleans the customer table | `clientesDataset/clientes_clean.csv` |
 | 3 | `1_EDA/2_train_and_test/1_DataIngestion&InitialInspection` | First inspection of the train and test purchases | — |
@@ -84,19 +85,21 @@ The stack was chosen among 6 single models and 228 stacks. On the 7 splits it re
 
 ## Open-Ended Section
 
-**Question 1:** when does a customer stop returning within the next 90 days? The analysis uses the data and the probabilities already stored by the models; no new model is trained.
+**Question 1:** when does a customer stop returning within the next 90 days? The analysis uses the data and the probabilities stored by the stacking notebook; no base model is trained, only the stack's final logistic regression is refitted on them, as in Section 4.5.
 
 - The share of purchases followed by another within 90 days stays around two thirds up to 90 days since the previous purchase and then falls to about 0.40; the drop appears in all 7 validation periods.
 - The customer's habitual gap between purchases separates them even better (0.88 below 30 days, under 0.40 above 90 days); its position at 90 days largely follows from the 90-day window of the target.
-- Being late compared with one's own rhythm does not lower the chance of a return: late customers are mostly frequent buyers.
-- First purchases return much less often (33%), and the gradient boosting's errors are highest after the 90-day point and on first purchases.
+- Being late compared with one's own rhythm barely lowers the chance of a return: late customers are mostly frequent buyers.
+- First purchases return much less often (33%), and the final stack's errors are highest after the 90-day point and on first purchases (0.38 to 0.40 of the predictions wrong, against 0.21 to 0.29 up to 90 days).
 
-**Question 2:** do the year columns (`customer_since_year`, `purchase_year`) capture loyalty or just the passage of time? A gradient boosting is refitted on four feature sets: the 25 final features, without the year columns, with the customer's cadence (`prior_mean_gap_days`, `prior_std_gap_days`) in place of the years, and with both.
+**Question 2:** does `customer_since_year` capture loyalty or just the passage of time? The answer comes from the data and the predictions of the final stack rebuilt for Question 1; no model is trained.
 
-- Removing the year columns does not lower the scores (AP 0.8403 to 0.8431, +0.0028 ± 0.0029, better on 4 of 7 splits).
-- Cadence in place of the years gives the highest AP (0.8442); `prior_mean_gap_days` is the 4th most important column by permutation importance, `customer_since_year` the 11th, and `purchase_year` has no effect.
-- Both gains are small, within two standard errors.
+- Not the passage of time: the share of purchases followed by another has no trend over the years of purchase (between 0.48 and 0.63).
+- Customers who joined up to 2017 come back more often than those who joined later (0.60 to 0.63 against 0.38 to 0.44), mostly because they buy more often: at the same habitual gap most of the difference disappears, except for the customers who joined in 2018-2019. The year captures loyalty in the sense of a buying habit.
+- The final stack handles the year well, but misses part of the customer's cadence, which is not among its columns: at the same predicted probability (0.4 to 0.6), 0.58 of the purchases come back when the habitual gap is 30-60 days and 0.36 when it is above 180 days. Adding the habitual gap is the most promising change, but it was not tested because it requires refitting the stack.
+
+*Section 5.3* sums up both answers and the limitations of the analysis (the 90-day point partly follows from the target, small groups, anonymized years, no refitting of the stack).
 
 ## Deployment
 
-`6_Deployment/1_Deployment` starts from the raw `train.csv`, `test.csv` and `clientes.csv` and applies every step of the earlier notebooks: the cleaning rules, the merge with the customers, the preparation recipe and the feature selection fitted on the training purchases, and the final model with its cut-off. `predict_new_purchases` scores any table in the format of `test.csv`. Each step is checked against the files saved by the earlier notebooks, and the predictions against `ML_Group_18_Version06.csv`.
+`6_Deployment/1_Deployment` starts from the raw `train.csv`, `test.csv` and `clientes.csv` and applies every step of the earlier notebooks: the cleaning rules, the merge with the customers, the preparation recipe and the feature selection fitted on the training purchases, and the final model with its cut-off. `predict_new_purchases` scores any table in the format of `test.csv`. Each step is checked against the files saved by the earlier notebooks, and the predictions against `ML_Group_18_Version06.csv`, the submission selected on Kaggle: they match on all 986 IDs.
