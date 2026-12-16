@@ -212,6 +212,15 @@ def sem(values: np.ndarray) -> float:
     """Standard error of the mean: how far it would move on new splits."""
     return float(values.std(ddof=1) / np.sqrt(len(values)))
 
+# The cut-offs tried when F1 is computed (the same grid as the model notebooks)
+CUTOFFS = np.round(np.arange(0.05, 0.96, 0.01), 2)
+
+
+def best_cutoff(y, probabilities) -> float:
+    """The cut-off of CUTOFFS with the highest F1 on these rows."""
+    return float(CUTOFFS[np.argmax([f1_score(y, probabilities >= c) for c in CUTOFFS])])
+
+
 def held_out_scores(
     prepare: Callable[[pd.DataFrame, pd.DataFrame], Tuple[pd.DataFrame, pd.DataFrame]],
     frame: pd.DataFrame,
@@ -221,7 +230,11 @@ def held_out_scores(
     target: str = "repeat_purchase_90d",
     scaler: Optional[object] = None,
 ) -> Scored:
-    """Score one treatment on each split's untouched validation rows."""
+    """Score one treatment on each split's untouched validation rows.
+
+    F1 is computed at the cut-off with the best F1 on the training rows, so no
+    validation row takes part in choosing it; AP needs no cut-off.
+    """
     ap, f1, iterations, predictions = [], [], [], []
     for train_rows, test_rows in splits:
         train, test = prepare(frame.iloc[train_rows], frame.iloc[test_rows])
@@ -232,9 +245,10 @@ def held_out_scores(
             a, b = fitted.transform(a), fitted.transform(b)
         model = LogisticRegression(max_iter=1000, random_state=RANDOM_STATE)
         model.fit(a, train[target])
+        cutoff = best_cutoff(train[target], model.predict_proba(a)[:, 1])
         probabilities = model.predict_proba(b)[:, 1]
         ap.append(average_precision_score(test[target], probabilities))
-        f1.append(f1_score(test[target], probabilities >= 0.5))
+        f1.append(f1_score(test[target], probabilities >= cutoff))
         iterations.append(int(model.n_iter_[0]))
         predictions.append((test[target].to_numpy(), probabilities))
     return Scored(np.array(ap), np.array(f1), np.array(iterations), predictions)
@@ -312,14 +326,14 @@ def evaluate_temporal_baseline(
     all_pos_ap = np.array([target.iloc[va].mean() for _, va in splits])
 
     print(
-        f"temporal baseline    AP {baseline.ap.mean():.4f} +/- {sem(baseline.ap):.4f}"
-        f"   F1 {baseline.f1.mean():.4f} +/- {sem(baseline.f1):.4f}"
+        f"temporal baseline    F1 {baseline.f1.mean():.4f} +/- {sem(baseline.f1):.4f}"
+        f"   AP {baseline.ap.mean():.4f} +/- {sem(baseline.ap):.4f}"
     )
     print(
-        f"predict-all-positive AP {all_pos_ap.mean():.4f}             "
-        f"F1 {all_pos_f1.mean():.4f}"
+        f"predict-all-positive F1 {all_pos_f1.mean():.4f}             "
+        f"AP {all_pos_ap.mean():.4f}"
     )
-    print(f"AP per split {np.round(baseline.ap, 4)}")
+    print(f"F1 per split {np.round(baseline.f1, 4)}")
 
     return baseline
 

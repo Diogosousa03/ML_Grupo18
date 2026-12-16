@@ -171,12 +171,33 @@ def temporal_splits(data, n_splits=10, gap_days=90, min_train=2000):
     return splits
 
 
-def held_out_ap(frame, splits, recipe, select=None):
-    """Validation AP and F1 on every split, one row per split.
+# The cut-offs tried when F1 is computed (the same grid as src/4_Model/model.py)
+CUTOFFS = np.round(np.arange(0.05, 0.96, 0.01), 2)
+
+
+def f1_at_cutoffs(y, probabilities):
+    """F1 on these rows at each cut-off of CUTOFFS, as an array, all cut-offs at once
+    (the same numbers as sklearn's f1_score at each cut-off)."""
+    y = np.asarray(y).astype(bool)
+    predicted = np.asarray(probabilities)[None, :] >= CUTOFFS[:, None]
+    tp = (predicted & y).sum(axis=1)
+    fp = (predicted & ~y).sum(axis=1)
+    fn = y.sum() - tp
+    return 2 * tp / np.maximum(2 * tp + fp + fn, 1)
+
+
+def best_cutoff(y, probabilities):
+    """The cut-off of CUTOFFS with the highest F1 on these rows."""
+    return CUTOFFS[np.argmax(f1_at_cutoffs(y, probabilities))]
+
+
+def held_out_scores(frame, splits, recipe, select=None):
+    """Validation F1 and AP on every split, one row per split.
 
     `select()` builds a fresh, unfitted selector, fitted on each split's
-    training matrix alone. Without it, the model sees every column. F1 cuts
-    the probabilities at 0.5.
+    training matrix alone. Without it, the model sees every column. F1 is
+    computed at the cut-off with the best F1 on the training rows, so no
+    validation row takes part in choosing it.
     """
     rows = []
     for train_rows, validation_rows in splits:
@@ -187,11 +208,12 @@ def held_out_ap(frame, splits, recipe, select=None):
             keep = select().fit(A_train, train[target]).get_support()
         model = LogisticRegression(max_iter=1000, random_state=RANDOM_STATE)
         model.fit(A_train[:, keep], train[target])
+        cutoff = best_cutoff(train[target], model.predict_proba(A_train[:, keep])[:, 1])
         probabilities = model.predict_proba(A_validation[:, keep])[:, 1]
-        rows.append({"n": int(keep.sum()),
-                    "AP": average_precision_score(validation[target], probabilities),
-                    "F1": f1_score(validation[target], probabilities >= 0.5),
-                    "kept": list(names[keep])})
+        rows.append({"n": int(keep.sum()), "cut-off": cutoff,
+                     "F1": f1_score(validation[target], probabilities >= cutoff),
+                     "AP": average_precision_score(validation[target], probabilities),
+                     "kept": list(names[keep])})
     return pd.DataFrame(rows)
 
 
@@ -204,3 +226,15 @@ def paired_delta(scores, reference):
                else "better" if delta.mean() > 0 else "worse")
     return {"delta": delta.mean(), "SEM": sem,
             "wins": f"{int((delta > 0).sum())}/{len(delta)}", "verdict": verdict}
+
+def best_with_ap_tiebreak(f1, ap):
+    """The winner of a comparison: F1 decides, AP breaks the ties.
+
+    `f1` and `ap` are tables with one row per split and one column per candidate.
+    The candidates whose F1 is within two standard errors of the best mean F1
+    (paired, split by split) are tied with it, and among them the one with the
+    best mean AP wins.
+    """
+    best = f1.mean().idxmax()
+    tied = [c for c in f1.columns if paired_delta(f1[c], f1[best])["verdict"] != "worse"]
+    return ap[tied].mean().idxmax()

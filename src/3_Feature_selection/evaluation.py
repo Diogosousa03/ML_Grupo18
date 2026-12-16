@@ -8,32 +8,36 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, f1_score
 
 from config import RANDOM_STATE, target
-from preprocessing import fold_matrices
+from preprocessing import best_cutoff, best_with_ap_tiebreak, fold_matrices
 
 
 def _validation_row(A_train, A_validation, y_train, y_validation, names, keep, selector=None):
     """Train the logistic regression on the kept columns and score it on the validation rows.
 
-    F1 cuts the probabilities at 0.5. `selector` is the fitted selector that
+    F1 is computed at the cut-off with the best F1 on the training rows, so no
+    validation row takes part in choosing it. `selector` is the fitted selector that
     chose `keep`, kept so its scores (coefficients, importances) can be read later.
     """
     model = LogisticRegression(max_iter=1000, random_state=RANDOM_STATE)
     model.fit(A_train[:, keep], y_train)
+    cutoff = best_cutoff(y_train, model.predict_proba(A_train[:, keep])[:, 1])
     probabilities = model.predict_proba(A_validation[:, keep])[:, 1]
     return {"n": int(keep.sum()),
+            "cut-off": cutoff,
+            "F1": f1_score(y_validation, probabilities >= cutoff),
             "AP": average_precision_score(y_validation, probabilities),
-            "F1": f1_score(y_validation, probabilities >= 0.5),
             "kept": list(names[keep]),
             "selector": selector}
 
 
-def held_out_ap(frame, splits, recipe, select=None, reduce=None):
-    """Validation AP and F1 on every split, one row per split.
+def held_out_scores(frame, splits, recipe, select=None, reduce=None):
+    """Validation F1 and AP on every split, one row per split.
 
     `select()` builds a fresh, unfitted selector, fitted on each split's
-    training matrix alone. Without it, the model sees every column. F1 cuts
-    the probabilities at 0.5. Each row also keeps the columns used (`kept`)
-    and the fitted selector (`selector`, None without one).
+    training matrix alone. Without it, the model sees every column. F1 is
+    computed at the cut-off chosen on the training rows (see `_validation_row`).
+    Each row also keeps the columns used (`kept`) and the fitted selector
+    (`selector`, None without one).
 
     `reduce(n)` builds a reducer of n components (such as PCA). It is fitted on
     each split's training matrix, with the fewest components that keep 80% of
@@ -66,7 +70,7 @@ def held_out_ap(frame, splits, recipe, select=None, reduce=None):
 def majority_table(run):
     """How often each stage or member of a combination kept each column, over the splits.
 
-    `run` is a `held_out_ap` result of a combination whose fitted selectors record
+    `run` is a `held_out_scores` result of a combination whose fitted selectors record
     `decisions_` (one column per stage or member, and "kept" for the combination).
     Each entry counts the splits in which that stage still held the column (a
     sequence) or that member kept it (a vote). Only the columns the combination
@@ -90,14 +94,14 @@ def per_split(run, read):
 
 
 def rfe_width_runs(frame, splits, recipe, widths, make_rfe):
-    """`held_out_ap` with RFE at every width k in `widths`, as {k: result}.
+    """`held_out_scores` with RFE at every width k in `widths`, as {k: result}.
 
     `make_rfe()` builds a fresh RFE with step=1 that stops at one column. RFE
     with step=1 removes one column per round, and which column goes does not
     depend on the width where it stops. So one RFE per split, run down to a
     single column, ranks every column, and its k best ranked (`ranking_ <= k`)
     are exactly the columns the same RFE keeps with n_features_to_select=k.
-    The result is the same as one `held_out_ap` per width, with one elimination
+    The result is the same as one `held_out_scores` per width, with one elimination
     per split instead of one per width.
     """
     rows = {k: [] for k in widths}
@@ -107,7 +111,7 @@ def rfe_width_runs(frame, splits, recipe, widths, make_rfe):
         rfe = make_rfe()
         if rfe.step != 1 or rfe.n_features_to_select != 1:
             raise ValueError("the ranking gives every width only with step=1, down to one column")
-        # The same input as in held_out_ap: the matrix with its column names
+        # The same input as in held_out_scores: the matrix with its column names
         matrix = pd.DataFrame(A_train, columns=names, index=train.index)
         ranking = rfe.fit(matrix, train[target]).ranking_
         for k in widths:
@@ -128,16 +132,16 @@ def paired_delta(scores, reference):
 
 
 def stable_columns(run):
-    """Columns kept in every split of `run` (the result of `held_out_ap`)."""
+    """Columns kept in every split of `run` (the result of `held_out_scores`)."""
     kept = Counter(c for columns in run["kept"] for c in columns)
     return [str(c) for c, n in kept.items() if n == len(run)]
 
 
 def results_table(runs, reference=None, detail=True, stable=True):
-    """One row per technique, built from `held_out_ap` results.
+    """One row per technique, built from `held_out_scores` results.
 
-    `runs` maps a name to a `held_out_ap` result. Each row has the mean number of
-    columns, the mean AP and F1 and, with `stable=True`, the number of columns kept
+    `runs` maps a name to a `held_out_scores` result. Each row has the mean number of
+    columns, the mean F1 and AP and, with `stable=True`, the number of columns kept
     in every split. With a `reference`, it adds for each metric the paired
     difference from it and its verdict; `detail=True` also shows the SEM of that
     difference and the number of splits where the technique is better. The
@@ -150,13 +154,13 @@ def results_table(runs, reference=None, detail=True, stable=True):
     """
     rows = {}
     for name, run in runs.items():
-        row = {"columns": run["n"].mean(), "AP": run["AP"].mean(), "F1": run["F1"].mean()}
+        row = {"columns": run["n"].mean(), "F1": run["F1"].mean(), "AP": run["AP"].mean()}
         if stable:
             row["stable columns"] = len(stable_columns(run))
         chosen_on_these_splits = ("evaluation" in run
                                   and run["evaluation"].eq("model-selection validation").all())
         if reference is not None and run is not reference:
-            for metric in ("AP", "F1"):
+            for metric in ("F1", "AP"):
                 if chosen_on_these_splits:
                     row[f"{metric} verdict"] = "no unbiased delta"
                     continue
@@ -167,20 +171,20 @@ def results_table(runs, reference=None, detail=True, stable=True):
                     row[f"{metric} better on"] = r["wins"]
                 row[f"{metric} verdict"] = r["verdict"]
         rows[name] = row
-    decimals = {"columns": 1, "AP": 4, "F1": 4, "dAP": 4, "dF1": 4, "AP SEM": 4, "F1 SEM": 4}
+    decimals = {"columns": 1, "F1": 4, "AP": 4, "dF1": 4, "dAP": 4, "F1 SEM": 4, "AP SEM": 4}
     return pd.DataFrame.from_dict(rows, orient="index").round(decimals)
 
 
 def evaluate_selector(frame, splits, recipe, label, select=None, reference=None, show_splits=False):
-    """`held_out_ap` with `select`, shown as tables; returns the `held_out_ap` result.
+    """`held_out_scores` with `select`, shown as tables; returns the `held_out_scores` result.
 
     The row is named `label` and, with a `reference`, carries the paired difference
     from it (`results_table`). With `show_splits=True` the per-split results are
     shown first.
     """
-    run = held_out_ap(frame, splits, recipe, select=select)
+    run = held_out_scores(frame, splits, recipe, select=select)
     if show_splits:
-        display(run[["n", "AP", "F1"]].round(4))
+        display(run[["n", "F1", "AP"]].round(4))
     display(results_table({label: run}, reference=reference))
     return run
 
