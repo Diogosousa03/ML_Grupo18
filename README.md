@@ -6,10 +6,10 @@ The goal is to predict, for each purchase occasion of a wholesale customer, whet
 
 ## Team
 
-- Diogo Sousa
-- Francisco Figueiredo
-- Matilde Ribeiro
-- Renata Castanheira
+- Diogo Sousa - 20260603
+- Francisco Figueiredo -20260637
+- Matilde Ribeiro - 20260581
+- Renata Castanheira -20260665
 
 ## Repository Structure
 
