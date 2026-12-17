@@ -79,9 +79,9 @@ All paths in the table are relative to `notebooks/` and `data/`.
 | Version03 | Gradient boosting | 0.42 |
 | Version04 | AdaBoost | 0.42 |
 | Version05 | Neural network (MLP) | 0.39 |
-| Version06 | Stacking of the six models, logistic regression (C=0.1) as final learner (**final choice**) | 0.37 |
+| Version06 | Stacking of the logistic regression, random forest and gradient boosting, logistic regression (C=0.01) as final learner (**final choice**) | 0.44 |
 
-The stack was chosen among 6 single models and 228 stacks. On the 7 splits it reaches F1 0.757 and AP 0.850; on the splits that took no part in the choice it is above gradient boosting, the best single model, by +0.0068 ± 0.0024 in F1 (better on 5 of 5). It predicts that 80.1% of the 986 test purchases are followed by another within 90 days.
+Six single models and 228 stacks were scored, and the final choice was made among the single models and the stacks of at most three members. On the 7 splits the stack reaches F1 0.7604 and AP 0.8498; on the splits that took no part in the choice it is above gradient boosting, the reference single model, by +0.0074 ± 0.0027 in F1 (better on 5 of 5). It predicts that 80.5% of the 986 test purchases are followed by another within 90 days.
 
 ## Open-Ended Section
 
@@ -90,13 +90,13 @@ The stack was chosen among 6 single models and 228 stacks. On the 7 splits it re
 - The share of purchases followed by another within 90 days stays around two thirds up to 90 days since the previous purchase and then falls to about 0.40; the drop appears in all 7 validation periods.
 - The customer's habitual gap between purchases separates them even better (0.88 below 30 days, under 0.40 above 90 days); its position at 90 days largely follows from the 90-day window of the target.
 - Being late compared with one's own rhythm barely lowers the chance of a return: late customers are mostly frequent buyers.
-- First purchases return much less often (33%), and the final stack's errors are highest after the 90-day point and on first purchases (0.38 to 0.40 of the predictions wrong, against 0.21 to 0.29 up to 90 days).
+- First purchases return much less often (33%), and the final stack's errors are highest after the 90-day point and on first purchases (0.33 to 0.38 of the predictions wrong, against 0.21 to 0.29 up to 90 days).
 
 **Question 2:** does `customer_since_year` capture loyalty or just the passage of time? The answer comes from the data and the predictions of the final stack rebuilt for Question 1; no model is trained.
 
 - Not the passage of time: the share of purchases followed by another has no trend over the years of purchase (between 0.48 and 0.63).
 - Customers who joined up to 2017 come back more often than those who joined later (0.60 to 0.63 against 0.38 to 0.44), mostly because they buy more often: at the same habitual gap most of the difference disappears, except for the customers who joined in 2018-2019. The year captures loyalty in the sense of a buying habit.
-- The final stack handles the year well, but misses part of the customer's cadence, which is not among its columns: at the same predicted probability (0.4 to 0.6), 0.58 of the purchases come back when the habitual gap is 30-60 days and 0.36 when it is above 180 days. Adding the habitual gap is the most promising change, but it was not tested because it requires refitting the stack.
+- The final stack orders the years and the cadence groups correctly, but misses part of the customer's cadence, which is not among its columns: at the same predicted probability (0.4 to 0.6), 0.59 of the purchases come back when the habitual gap is 30-60 days and 0.36 when it is above 180 days. About half of this difference comes from the stack's probabilities staying close to the average; the other half is information in the habitual gap that the stack does not use. This suggests that the habitual gap could help the model better distinguish between customers with different purchasing rhythms.
 
 *Section 5.3* sums up both answers and the limitations of the analysis (the 90-day point partly follows from the target, small groups, anonymized years, no refitting of the stack).
 
