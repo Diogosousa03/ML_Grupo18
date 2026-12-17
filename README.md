@@ -45,7 +45,7 @@ Each notebook reads the files written by the previous ones, so they should be ru
 
 | # | Notebook | What it does | Main output |
 |---|---|---|---|
-| 0 | `0_Introduction/0_Abstract` | Abstract and group member contribution | — |
+| 0 | `0_Introduction/0_Abstract` | Group member contribution,abstract, and business needs | — |
 | 1 | `1_EDA/1_clients/1_DataIngestion&InitialInspection` | First inspection of the customer table | — |
 | 2 | `1_EDA/1_clients/2_DataCleaning` | Cleans the customer table | `clientesDataset/clientes_clean.csv` |
 | 3 | `1_EDA/2_train_and_test/1_DataIngestion&InitialInspection` | First inspection of the train and test purchases | — |
