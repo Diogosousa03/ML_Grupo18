@@ -57,10 +57,10 @@ def merge_train_test_with_customers(train: pd.DataFrame, test: pd.DataFrame, cli
             test_merged (pd.DataFrame): The merged test dataset.
     """
     train_merged = train.merge(clients, on="customer_id", how="left", validate="many_to_one")
-    assert len(train_merged) == len(train), "O número de linhas de train mudou após o merge!"
+    assert len(train_merged) == len(train), "The number of lines in train changed after the merge!"
 
     test_merged = test.merge(clients, on="customer_id", how="left", validate="many_to_one")
-    assert len(test_merged) == len(test), "O número de linhas de test mudou após o merge!"
+    assert len(test_merged) == len(test), "The number of lines in test changed after the merge!"
 
     return train_merged, test_merged
 
@@ -376,8 +376,6 @@ def transform_and_save_datasets(
 
 ## 1.7. Outliers
 
-## 1.7. Outliers
-
 DEFAULT_NON_CONTINUOUS_NUMERICS: Tuple[str, ...] = (
     "is_first_purchase",
     "is_weekend",
@@ -489,7 +487,6 @@ def apply_log1p_non_negative(
 
     return train_out, test_out
 
-## 1.8. Encoding and Scaling
 
 ## 1.8. Encoding & Scaling
 
